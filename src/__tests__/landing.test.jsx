@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,9 @@ import { articles, locationInfo, navItems, whatsappUrl } from '../content.js';
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.history.pushState({}, '', '/');
 });
 
 describe('Almeida Advogados landing', () => {
@@ -31,7 +33,8 @@ describe('Almeida Advogados landing', () => {
     expect(screen.getByRole('heading', { name: /almeida advogados/i })).toBeInTheDocument();
     expect(screen.getByText(/estrat[eé]gia jur[ií]dica empresarial/i)).toBeInTheDocument();
     expect(container.querySelector('.loading-spotlight-word')).toBeInTheDocument();
-    expect(container.querySelector('.loading-logo-image')).toHaveAttribute('src', '/almeida-logo-mark.png');
+    expect(container.querySelector('.loading-logo-mark')).toBeInTheDocument();
+    expect(container.querySelector('.loading-logo-image')).not.toBeInTheDocument();
     expect(container.querySelector('.loading-line')).not.toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: /principal/i })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: /sobre/i })).toBeInTheDocument();
@@ -99,6 +102,7 @@ describe('Almeida Advogados landing', () => {
   });
 
   it('uses one filled cursor orb and marks the homepage text for glow interaction', () => {
+    window.history.pushState({}, '', '/?skipLoading=1');
     const { container } = render(<App />);
 
     expect(container.querySelectorAll('.cursor-orb')).toHaveLength(1);
@@ -115,18 +119,103 @@ describe('Almeida Advogados landing', () => {
     expect(tracedCards).toHaveLength(3);
   });
 
-  it('renders the location section with routes and a no-key map fallback', () => {
-    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '');
+  it('keeps revealed about cards visible after the mobile active card changes', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({
+      matches: query.includes('max-width: 920px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const { container } = render(<App />);
+    const cards = [...container.querySelectorAll('.attorney-card')];
+
+    await waitFor(() => {
+      expect(cards[0]).toHaveClass('is-visible');
+      expect(cards[1]).toHaveClass('is-visible');
+    });
+
+    cards.forEach((card, index) => {
+      card.getBoundingClientRect = () => ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: index === 2 ? 120 : -900 - index * 360,
+        right: 360,
+        bottom: index === 2 ? 520 : -560 - index * 360,
+        width: 360,
+        height: 400,
+        toJSON: () => {},
+      });
+    });
+
+    fireEvent.scroll(window);
+
+    await waitFor(() => expect(cards[2]).toHaveClass('is-mobile-active'));
+    expect(cards[0]).toHaveClass('is-visible');
+    expect(cards[1]).toHaveClass('is-visible');
+  });
+
+  it('renders the location section with OpenStreetMap and routes', () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { name: /atendimento presencial/i })).toBeInTheDocument();
     expect(screen.getByText(locationInfo.addressName)).toBeInTheDocument();
     expect(screen.getByText(/Rua Bahia, 40 - Centro/i)).toBeInTheDocument();
-    expect(screen.getByText(/VITE_GOOGLE_MAPS_API_KEY/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Mapa de Prefeitura Municipal de Marília/i)).toHaveAttribute(
+      'data-map-provider',
+      'openstreetmap',
+    );
+    expect(screen.getByLabelText(/Mapa de Prefeitura Municipal de Marília/i)).toHaveAttribute(
+      'data-cursor-suppressed',
+    );
+    expect(screen.queryByText(/VITE_GOOGLE_MAPS_API_KEY/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /ver rotas/i })).toHaveAttribute(
       'href',
       expect.stringContaining('google.com/maps/dir/?api=1'),
     );
     expect(screen.getAllByRole('img', { name: /mockada/i })).toHaveLength(3);
+    expect(document.querySelectorAll('.location-gallery-item.cursor-traced-outline[data-traced-outline]')).toHaveLength(3);
+  });
+
+  it('scrolls section tabs to the section heading below the fixed header', () => {
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo;
+    render(<App />);
+
+    document.querySelector('.site-header').getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 18,
+      right: 1200,
+      bottom: 80,
+      width: 1200,
+      height: 62,
+      toJSON: () => {},
+    });
+
+    document.querySelector('#especialidade .section-heading').getBoundingClientRect = () => ({
+      x: 0,
+      y: 520,
+      left: 0,
+      top: 520,
+      right: 760,
+      bottom: 640,
+      width: 760,
+      height: 120,
+      toJSON: () => {},
+    });
+
+    fireEvent.click(document.querySelector('.main-nav a[href="#especialidade"]'));
+
+    expect(scrollTo).toHaveBeenCalledWith({
+      top: 424,
+      behavior: 'smooth',
+    });
+    expect(window.location.hash).toBe('#especialidade');
   });
 });

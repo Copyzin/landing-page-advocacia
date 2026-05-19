@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
   ArrowRight,
   BookOpen,
@@ -7,7 +9,6 @@ import {
   ExternalLink,
   FileText,
   LockKeyhole,
-  MapPin,
   MessageCircle,
   Navigation,
   Scale,
@@ -37,60 +38,37 @@ const iconMap = [
   Building2,
 ];
 
-let googleMapsScriptPromise;
+const ANCHOR_GAP = 16;
 
-const mapStyles = [
-  { elementType: 'geometry', stylers: [{ color: '#1e1e2a' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#c3c3cc' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#171721' }] },
-  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#ededf3' }] },
-  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#cdddff' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#303044' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#171721' }] },
-  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#ededf3' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#06264a' }] },
-];
+function getAnchorTarget(hash) {
+  if (!hash || hash === '#') return null;
 
-function loadGoogleMaps(apiKey) {
-  if (typeof window === 'undefined' || !apiKey) {
-    return Promise.reject(new Error('missing-google-maps-key'));
-  }
+  const id = decodeURIComponent(hash.slice(1));
+  const section = document.getElementById(id);
+  if (!section) return null;
 
-  if (window.google?.maps) {
-    return Promise.resolve(window.google.maps);
-  }
+  if (id === 'home') return section;
 
-  if (googleMapsScriptPromise) {
-    return googleMapsScriptPromise;
-  }
+  return section.querySelector('.section-heading') ?? section;
+}
 
-  googleMapsScriptPromise = new Promise((resolve, reject) => {
-    const callbackName = '__almeidaGoogleMapsReady';
-    const existingScript = document.querySelector('script[data-almeida-google-maps]');
+function scrollToPageAnchor(hash, { updateHash = true } = {}) {
+  const target = getAnchorTarget(hash);
+  if (!target) return false;
 
-    window[callbackName] = () => {
-      resolve(window.google.maps);
-    };
+  const headerBottom = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0;
+  const top = target.getBoundingClientRect().top + window.scrollY - headerBottom - ANCHOR_GAP;
 
-    if (existingScript) {
-      existingScript.addEventListener('error', () => reject(new Error('google-maps-load-error')), {
-        once: true,
-      });
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.dataset.almeidaGoogleMaps = 'true';
-    script.async = true;
-    script.defer = true;
-    script.onerror = () => reject(new Error('google-maps-load-error'));
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(
-      apiKey,
-    )}&callback=${callbackName}&loading=async`;
-    document.head.appendChild(script);
+  window.scrollTo({
+    top: Math.max(0, top),
+    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
   });
 
-  return googleMapsScriptPromise;
+  if (updateHash && window.location.hash !== hash) {
+    window.history.pushState(null, '', hash);
+  }
+
+  return true;
 }
 
 function LogoMark({ className = '' }) {
@@ -215,8 +193,8 @@ function LoadingScreen({ isHidden }) {
   return (
     <div className={`loading-screen ${isHidden ? 'is-hidden' : ''}`} aria-hidden={isHidden}>
       <div className="loading-shell">
-        <div className="loading-mark-stage" aria-label="Logo Almeida Digital">
-          <img className="loading-logo-image" src="/almeida-logo-mark.png" alt="" />
+        <div className="loading-mark-stage" aria-label="Logo Almeida Advogados">
+          <LogoMark className="loading-logo-mark" />
         </div>
 
         <div className="loading-spotlight-word" aria-label="Almeida Advogados">
@@ -227,10 +205,14 @@ function LoadingScreen({ isHidden }) {
   );
 }
 
-function CursorFollower() {
+function CursorFollower({ isDisabled = false }) {
   const orbRef = useRef(null);
 
   useEffect(() => {
+    if (isDisabled) {
+      return undefined;
+    }
+
     if (
       typeof window.matchMedia !== 'function' ||
       !window.matchMedia('(hover: hover) and (pointer: fine)').matches ||
@@ -249,6 +231,7 @@ function CursorFollower() {
     let activeButton = null;
     let activeGlowText = null;
     let activeOutline = null;
+    let isCursorSuppressed = false;
     let hasPointer = false;
     const nebula = {
       x: 0,
@@ -290,6 +273,10 @@ function CursorFollower() {
     const clearActiveOutline = () => {
       activeOutline?.classList.remove('is-outline-active');
       activeOutline = null;
+      orbRef.current?.classList.remove('is-outline-card');
+      if (hasPointer && !isCursorSuppressed) {
+        orbRef.current?.style.setProperty('opacity', '1');
+      }
     };
 
     const prepareOutlineTrace = (node) => {
@@ -298,6 +285,9 @@ function CursorFollower() {
     };
 
     const activateOutline = (node) => {
+      orbRef.current?.classList.add('is-outline-card');
+      orbRef.current?.style.setProperty('opacity', '0');
+
       if (activeOutline && activeOutline !== node) {
         activeOutline.classList.remove('is-outline-active');
       }
@@ -320,6 +310,14 @@ function CursorFollower() {
           }
         });
         return;
+      }
+    };
+
+    const setCursorSuppressed = (isSuppressed) => {
+      isCursorSuppressed = isSuppressed;
+      orbRef.current?.classList.toggle('is-suppressed-zone', isSuppressed);
+      if (hasPointer) {
+        orbRef.current?.style.setProperty('opacity', isSuppressed ? '0' : '1');
       }
     };
 
@@ -360,21 +358,25 @@ function CursorFollower() {
       y = event.clientY;
       orbRef.current?.style.setProperty('opacity', '1');
 
-      const button = document.elementFromPoint(x, y)?.closest?.('[data-cursor="button"]');
+      const elementAtPointer = document.elementFromPoint(x, y);
+      const suppressedZone = elementAtPointer?.closest?.('[data-cursor-suppressed]');
+      setCursorSuppressed(Boolean(suppressedZone));
+
+      const button = elementAtPointer?.closest?.('[data-cursor="button"]');
       if (button) {
         activateButton(button, x, y);
       } else {
         clearActiveButton();
       }
 
-      const glowText = document.elementFromPoint(x, y)?.closest?.('.hero-glow-text');
+      const glowText = elementAtPointer?.closest?.('.hero-glow-text');
       if (glowText) {
         activateGlowText(glowText, x, y);
       } else {
         clearActiveGlowText();
       }
 
-      const outline = document.elementFromPoint(x, y)?.closest?.('[data-traced-outline]');
+      const outline = elementAtPointer?.closest?.('[data-traced-outline]');
       if (outline) {
         activateOutline(outline);
       } else {
@@ -443,9 +445,12 @@ function CursorFollower() {
       clearActiveButton();
       clearActiveGlowText();
       clearActiveOutline();
+      setCursorSuppressed(false);
       window.cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [isDisabled]);
+
+  if (isDisabled) return null;
 
   return <div className="cursor-orb" ref={orbRef} aria-hidden="true" />;
 }
@@ -490,20 +495,21 @@ function Header() {
 
 function Reveal({ children, className = '', ...props }) {
   const ref = useRef(null);
+  const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
     const node = ref.current;
     if (!node) return undefined;
 
     if (!('IntersectionObserver' in window)) {
-      node.classList.add('is-visible');
+      setIsVisible(true);
       return undefined;
     }
 
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
-          node.classList.add('is-visible');
+          setIsVisible(true);
           observer.unobserve(node);
         }
       },
@@ -515,7 +521,7 @@ function Reveal({ children, className = '', ...props }) {
   }, []);
 
   return (
-    <div ref={ref} className={`reveal ${className}`} {...props}>
+    <div ref={ref} className={`reveal ${isVisible ? 'is-visible ' : ''}${className}`} {...props}>
       {children}
     </div>
   );
@@ -719,80 +725,51 @@ function BlogSection({ onOpenArticle }) {
 
 function LocationMap() {
   const mapRef = useRef(null);
-  const [mapStatus, setMapStatus] = useState('idle');
 
   useEffect(() => {
-    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+    if (!mapRef.current) return undefined;
 
-    if (!apiKey) {
-      setMapStatus('missing-key');
-      return undefined;
-    }
+    const map = L.map(mapRef.current, {
+      center: locationInfo.coordinates,
+      zoom: 17,
+      scrollWheelZoom: false,
+      zoomControl: true,
+    });
 
-    let isMounted = true;
-    setMapStatus('loading');
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19,
+    }).addTo(map);
 
-    loadGoogleMaps(apiKey)
-      .then((maps) => {
-        if (!isMounted || !mapRef.current) return;
+    const markerIcon = L.divIcon({
+      className: 'location-map-marker',
+      html: '<span aria-hidden="true"></span>',
+      iconAnchor: [15, 30],
+      iconSize: [30, 30],
+      popupAnchor: [0, -28],
+    });
 
-        const map = new maps.Map(mapRef.current, {
-          center: locationInfo.coordinates,
-          zoom: 17,
-          disableDefaultUI: true,
-          fullscreenControl: true,
-          gestureHandling: 'cooperative',
-          mapTypeControl: false,
-          streetViewControl: false,
-          styles: mapStyles,
-          zoomControl: true,
-        });
-
-        new maps.Marker({
-          map,
-          position: locationInfo.coordinates,
-          title: locationInfo.addressName,
-        });
-
-        setMapStatus('ready');
-      })
-      .catch(() => {
-        if (isMounted) setMapStatus('error');
-      });
+    L.marker(locationInfo.coordinates, {
+      icon: markerIcon,
+      title: locationInfo.addressName,
+    })
+      .addTo(map)
+      .bindPopup(`<strong>${locationInfo.addressName}</strong><br>${locationInfo.addressLines[0]}`);
 
     return () => {
-      isMounted = false;
+      map.remove();
     };
   }, []);
 
-  const hasFallback = mapStatus === 'missing-key' || mapStatus === 'error';
-
   return (
-    <div className={`location-map-shell is-${mapStatus}`}>
+    <div className="location-map-shell">
       <div
         className="location-map-canvas"
         ref={mapRef}
         aria-label={`Mapa de ${locationInfo.addressName}`}
-        aria-hidden={hasFallback}
+        data-cursor-suppressed
+        data-map-provider="openstreetmap"
       />
-
-      {mapStatus === 'loading' ? (
-        <div className="location-map-state" aria-live="polite">
-          <span className="map-pulse" aria-hidden="true" />
-          <p>Carregando mapa do Google Maps...</p>
-        </div>
-      ) : null}
-
-      {hasFallback ? (
-        <div className="location-map-fallback">
-          <MapPin size={26} aria-hidden="true" />
-          <strong>Mapa indisponível no ambiente atual</strong>
-          <p>
-            Configure <code>VITE_GOOGLE_MAPS_API_KEY</code> para ativar o mapa interativo. O
-            botão de rotas continua abrindo o Google Maps.
-          </p>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -844,7 +821,11 @@ function LocationSection() {
 
       <div className="location-gallery" aria-label="Imagens mockadas da localizacao">
         {locationInfo.gallery.map((image) => (
-          <Reveal className="location-gallery-item" key={image.src}>
+          <Reveal
+            className="location-gallery-item cursor-traced-outline"
+            data-traced-outline
+            key={image.src}
+          >
             <img src={image.src} alt={image.alt} />
             <span>{image.caption}</span>
           </Reveal>
@@ -964,18 +945,42 @@ export default function App() {
   }, [prefersReducedMotion, shouldSkipLoading]);
 
   useEffect(() => {
+    document.body.classList.toggle('is-loading', !isLoadingHidden);
+    return () => document.body.classList.remove('is-loading');
+  }, [isLoadingHidden]);
+
+  useEffect(() => {
     if (!window.location.hash) return undefined;
 
     const timeout = window.setTimeout(() => {
-      document.querySelector(window.location.hash)?.scrollIntoView();
+      scrollToPageAnchor(window.location.hash, { updateHash: false });
     }, shouldSkipLoading ? 80 : 3700);
 
     return () => window.clearTimeout(timeout);
   }, [shouldSkipLoading]);
 
+  useEffect(() => {
+    const handleAnchorClick = (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+
+      const link = event.target.closest?.('a[href^="#"]');
+      if (!link) return;
+
+      const hash = link.getAttribute('href');
+      if (scrollToPageAnchor(hash)) {
+        event.preventDefault();
+      }
+    };
+
+    document.addEventListener('click', handleAnchorClick);
+    return () => document.removeEventListener('click', handleAnchorClick);
+  }, []);
+
   return (
     <>
-      <CursorFollower />
+      <CursorFollower isDisabled={!isLoadingHidden} />
       <LoadingScreen isHidden={isLoadingHidden} />
       <Header />
       <main className={shouldSkipLoading ? 'qa-skip-loading' : undefined}>
