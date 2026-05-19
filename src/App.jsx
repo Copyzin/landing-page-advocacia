@@ -4,9 +4,12 @@ import {
   BookOpen,
   BriefcaseBusiness,
   Building2,
+  ExternalLink,
   FileText,
   LockKeyhole,
+  MapPin,
   MessageCircle,
+  Navigation,
   Scale,
   ShieldCheck,
   X,
@@ -15,6 +18,7 @@ import {
 import {
   articles,
   attorneys,
+  locationInfo,
   navItems,
   officeStats,
   specialties,
@@ -32,6 +36,62 @@ const iconMap = [
   LockKeyhole,
   Building2,
 ];
+
+let googleMapsScriptPromise;
+
+const mapStyles = [
+  { elementType: 'geometry', stylers: [{ color: '#1e1e2a' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#c3c3cc' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#171721' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#ededf3' }] },
+  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#cdddff' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#303044' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#171721' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#ededf3' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#06264a' }] },
+];
+
+function loadGoogleMaps(apiKey) {
+  if (typeof window === 'undefined' || !apiKey) {
+    return Promise.reject(new Error('missing-google-maps-key'));
+  }
+
+  if (window.google?.maps) {
+    return Promise.resolve(window.google.maps);
+  }
+
+  if (googleMapsScriptPromise) {
+    return googleMapsScriptPromise;
+  }
+
+  googleMapsScriptPromise = new Promise((resolve, reject) => {
+    const callbackName = '__almeidaGoogleMapsReady';
+    const existingScript = document.querySelector('script[data-almeida-google-maps]');
+
+    window[callbackName] = () => {
+      resolve(window.google.maps);
+    };
+
+    if (existingScript) {
+      existingScript.addEventListener('error', () => reject(new Error('google-maps-load-error')), {
+        once: true,
+      });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.dataset.almeidaGoogleMaps = 'true';
+    script.async = true;
+    script.defer = true;
+    script.onerror = () => reject(new Error('google-maps-load-error'));
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(
+      apiKey,
+    )}&callback=${callbackName}&loading=async`;
+    document.head.appendChild(script);
+  });
+
+  return googleMapsScriptPromise;
+}
 
 function LogoMark({ className = '' }) {
   return (
@@ -51,6 +111,8 @@ function InteractiveButton({
   onClick,
   type = 'button',
   ariaLabel,
+  target,
+  rel,
 }) {
   const ref = useRef(null);
 
@@ -114,7 +176,7 @@ function InteractiveButton({
 
   if (href) {
     return (
-      <a {...sharedProps} href={href}>
+      <a {...sharedProps} href={href} target={target} rel={rel}>
         {content}
       </a>
     );
@@ -171,11 +233,14 @@ function CursorFollower() {
   useEffect(() => {
     if (
       typeof window.matchMedia !== 'function' ||
-      !window.matchMedia('(hover: hover) and (pointer: fine)').matches
+      !window.matchMedia('(hover: hover) and (pointer: fine)').matches ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
       return undefined;
     }
 
+    const textMask = document.querySelector('.hero-text-mask');
+    const glowNodes = [...document.querySelectorAll('.hero-text-mask .hero-glow-text')];
     let x = window.innerWidth / 2;
     let y = window.innerHeight / 2;
     let orbX = x;
@@ -183,6 +248,33 @@ function CursorFollower() {
     let rafId = 0;
     let activeButton = null;
     let activeGlowText = null;
+    let activeOutline = null;
+    let hasPointer = false;
+    const nebula = {
+      x: 0,
+      y: 0,
+      targetX: 0,
+      targetY: 0,
+      depth: 0.18,
+      targetDepth: 0.18,
+      startedAt: performance.now(),
+    };
+
+    if (textMask) {
+      const rect = textMask.getBoundingClientRect();
+      nebula.x = rect.width * 0.52;
+      nebula.y = rect.height * 0.38;
+      nebula.targetX = nebula.x;
+      nebula.targetY = nebula.y;
+    }
+
+    const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
+    const distanceToRect = (pointX, pointY, rect) => {
+      const deltaX = Math.max(rect.left - pointX, 0, pointX - rect.right);
+      const deltaY = Math.max(rect.top - pointY, 0, pointY - rect.bottom);
+      return Math.hypot(deltaX, deltaY);
+    };
 
     const clearActiveButton = () => {
       activeButton?.classList.remove('is-hovering');
@@ -193,6 +285,42 @@ function CursorFollower() {
     const clearActiveGlowText = () => {
       activeGlowText?.classList.remove('is-glowing');
       activeGlowText = null;
+    };
+
+    const clearActiveOutline = () => {
+      activeOutline?.classList.remove('is-outline-active');
+      activeOutline = null;
+    };
+
+    const prepareOutlineTrace = (node) => {
+      node.style.setProperty('--outline-glow-x', '50%');
+      node.style.setProperty('--outline-glow-y', '0%');
+    };
+
+    const activateOutline = (node) => {
+      if (activeOutline && activeOutline !== node) {
+        activeOutline.classList.remove('is-outline-active');
+      }
+
+      if (activeOutline !== node) {
+        activeOutline = node;
+        prepareOutlineTrace(activeOutline);
+        activeOutline.classList.remove('is-outline-active');
+        activeOutline.style.setProperty('--outline-top-size', '0%');
+        activeOutline.style.setProperty('--outline-side-size', '0%');
+        activeOutline.style.setProperty('--outline-bottom-size', '0%');
+
+        window.requestAnimationFrame(() => {
+          if (activeOutline === node) {
+            activeOutline.classList.add('is-outline-active');
+            activeOutline.style.removeProperty('--outline-top-size');
+            activeOutline.style.removeProperty('--outline-side-size');
+            activeOutline.style.removeProperty('--outline-bottom-size');
+            activeOutline.style.removeProperty('--outline-glow-y');
+          }
+        });
+        return;
+      }
     };
 
     const activateButton = (button, eventX, eventY) => {
@@ -223,13 +351,11 @@ function CursorFollower() {
       }
 
       activeGlowText = textNode;
-      const rect = activeGlowText.getBoundingClientRect();
-      activeGlowText.style.setProperty('--glow-x', `${eventX - rect.left}px`);
-      activeGlowText.style.setProperty('--glow-y', `${eventY - rect.top}px`);
       activeGlowText.classList.add('is-glowing');
     };
 
     const move = (event) => {
+      hasPointer = true;
       x = event.clientX;
       y = event.clientY;
       orbRef.current?.style.setProperty('opacity', '1');
@@ -247,12 +373,49 @@ function CursorFollower() {
       } else {
         clearActiveGlowText();
       }
+
+      const outline = document.elementFromPoint(x, y)?.closest?.('[data-traced-outline]');
+      if (outline) {
+        activateOutline(outline);
+      } else {
+        clearActiveOutline();
+      }
     };
 
     const animate = () => {
       orbX += (x - orbX) * 0.28;
       orbY += (y - orbY) * 0.28;
       orbRef.current?.style.setProperty('transform', `translate3d(${orbX}px, ${orbY}px, 0)`);
+
+      const maskRect = textMask?.getBoundingClientRect();
+      if (maskRect) {
+        const elapsed = (performance.now() - nebula.startedAt) / 1000;
+        const distance = distanceToRect(x, y, maskRect);
+        const isNearMask = hasPointer && distance < 190;
+
+        if (isNearMask) {
+          const proximity = 1 - clamp(distance / 190, 0, 1);
+          nebula.targetX = clamp(x - maskRect.left, -60, maskRect.width + 60);
+          nebula.targetY = clamp(y - maskRect.top, -60, maskRect.height + 60);
+          nebula.targetDepth = 0.2 + proximity * 0.42;
+        } else {
+          nebula.targetX = maskRect.width * (0.5 + Math.sin(elapsed * 0.27) * 0.24);
+          nebula.targetY = maskRect.height * (0.44 + Math.cos(elapsed * 0.19) * 0.16);
+          nebula.targetDepth = 0.16 + Math.sin(elapsed * 0.21) * 0.035;
+        }
+
+        nebula.x += clamp((nebula.targetX - nebula.x) * 0.065, -18, 18);
+        nebula.y += clamp((nebula.targetY - nebula.y) * 0.065, -18, 18);
+        nebula.depth += (nebula.targetDepth - nebula.depth) * 0.07;
+
+        glowNodes.forEach((node) => {
+          const rect = node.getBoundingClientRect();
+          node.style.setProperty('--glow-x', `${nebula.x - (rect.left - maskRect.left)}px`);
+          node.style.setProperty('--glow-y', `${nebula.y - (rect.top - maskRect.top)}px`);
+          node.style.setProperty('--nebula-depth', nebula.depth.toFixed(3));
+        });
+      }
+
       rafId = window.requestAnimationFrame(animate);
     };
 
@@ -279,6 +442,7 @@ function CursorFollower() {
       document.removeEventListener('pointerout', out);
       clearActiveButton();
       clearActiveGlowText();
+      clearActiveOutline();
       window.cancelAnimationFrame(rafId);
     };
   }, []);
@@ -324,7 +488,7 @@ function Header() {
   );
 }
 
-function Reveal({ children, className = '' }) {
+function Reveal({ children, className = '', ...props }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -351,7 +515,7 @@ function Reveal({ children, className = '' }) {
   }, []);
 
   return (
-    <div ref={ref} className={`reveal ${className}`}>
+    <div ref={ref} className={`reveal ${className}`} {...props}>
       {children}
     </div>
   );
@@ -364,13 +528,15 @@ function Hero() {
       <div className="hero-vignette" />
       <div className="hero-content">
         <div className="hero-copy">
-          <h1 className="hero-glow-text">
+          <div className="hero-text-mask">
+          <h1 className="hero-glow-text" data-text="Almeida Advogados">
             Almeida Advogados
           </h1>
           <p className="hero-lead hero-glow-text">
             Estratégia jurídica empresarial para decisões que exigem precisão, discrição e
             visão de longo prazo.
           </p>
+          </div>
           <div className="hero-buttons">
             <InteractiveButton href={whatsappUrl} icon={MessageCircle}>
               Falar pelo WhatsApp
@@ -464,7 +630,10 @@ function AboutSection() {
       <div className="attorney-grid">
         {attorneys.map((attorney, index) => (
           <Reveal
-            className={`attorney-card ${activeAttorney === index ? 'is-mobile-active' : ''}`}
+            className={`attorney-card cursor-traced-outline ${
+              activeAttorney === index ? 'is-mobile-active' : ''
+            }`}
+            data-traced-outline
             key={attorney.name}
           >
             <figure>
@@ -541,6 +710,143 @@ function BlogSection({ onOpenArticle }) {
                 Ler artigo <ArrowRight size={17} aria-hidden="true" />
               </span>
             </button>
+          </Reveal>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function LocationMap() {
+  const mapRef = useRef(null);
+  const [mapStatus, setMapStatus] = useState('idle');
+
+  useEffect(() => {
+    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+
+    if (!apiKey) {
+      setMapStatus('missing-key');
+      return undefined;
+    }
+
+    let isMounted = true;
+    setMapStatus('loading');
+
+    loadGoogleMaps(apiKey)
+      .then((maps) => {
+        if (!isMounted || !mapRef.current) return;
+
+        const map = new maps.Map(mapRef.current, {
+          center: locationInfo.coordinates,
+          zoom: 17,
+          disableDefaultUI: true,
+          fullscreenControl: true,
+          gestureHandling: 'cooperative',
+          mapTypeControl: false,
+          streetViewControl: false,
+          styles: mapStyles,
+          zoomControl: true,
+        });
+
+        new maps.Marker({
+          map,
+          position: locationInfo.coordinates,
+          title: locationInfo.addressName,
+        });
+
+        setMapStatus('ready');
+      })
+      .catch(() => {
+        if (isMounted) setMapStatus('error');
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const hasFallback = mapStatus === 'missing-key' || mapStatus === 'error';
+
+  return (
+    <div className={`location-map-shell is-${mapStatus}`}>
+      <div
+        className="location-map-canvas"
+        ref={mapRef}
+        aria-label={`Mapa de ${locationInfo.addressName}`}
+        aria-hidden={hasFallback}
+      />
+
+      {mapStatus === 'loading' ? (
+        <div className="location-map-state" aria-live="polite">
+          <span className="map-pulse" aria-hidden="true" />
+          <p>Carregando mapa do Google Maps...</p>
+        </div>
+      ) : null}
+
+      {hasFallback ? (
+        <div className="location-map-fallback">
+          <MapPin size={26} aria-hidden="true" />
+          <strong>Mapa indisponível no ambiente atual</strong>
+          <p>
+            Configure <code>VITE_GOOGLE_MAPS_API_KEY</code> para ativar o mapa interativo. O
+            botão de rotas continua abrindo o Google Maps.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function LocationSection() {
+  return (
+    <section className="section location-section" id="localizacao" aria-label="Localizacao">
+      <Reveal className="section-heading split-heading location-heading">
+        <div>
+          <p className="section-label">{locationInfo.label}</p>
+          <h2 id="localizacao-title">{locationInfo.title}</h2>
+        </div>
+        <p>{locationInfo.description}</p>
+      </Reveal>
+
+      <div className="location-layout">
+        <Reveal className="location-map-panel">
+          <LocationMap />
+        </Reveal>
+
+        <Reveal className="location-info-panel">
+          <span className="location-kicker">Endereço de referência</span>
+          <h3>{locationInfo.addressName}</h3>
+          <address>
+            {locationInfo.addressLines.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+          </address>
+          <InteractiveButton
+            href={locationInfo.directionsUrl}
+            icon={Navigation}
+            rel="noreferrer"
+            target="_blank"
+          >
+            Ver rotas
+          </InteractiveButton>
+          <a
+            className="location-secondary-link"
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+              locationInfo.mapsQuery,
+            )}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Abrir no Google Maps <ExternalLink size={16} aria-hidden="true" />
+          </a>
+        </Reveal>
+      </div>
+
+      <div className="location-gallery" aria-label="Imagens mockadas da localizacao">
+        {locationInfo.gallery.map((image) => (
+          <Reveal className="location-gallery-item" key={image.src}>
+            <img src={image.src} alt={image.alt} />
+            <span>{image.caption}</span>
           </Reveal>
         ))}
       </div>
@@ -631,6 +937,7 @@ function Footer() {
         <a href="#sobre">Sobre</a>
         <a href="#especialidade">Especialidades</a>
         <a href="#blog">Blog</a>
+        <a href="#localizacao">Visite-nos</a>
         <a href={whatsappUrl}>WhatsApp</a>
       </nav>
       <p className="copyright">© 2026 Almeida Advogados. Todos os direitos reservados.</p>
@@ -676,6 +983,7 @@ export default function App() {
         <AboutSection />
         <SpecialtySection />
         <BlogSection onOpenArticle={setSelectedArticle} />
+        <LocationSection />
         <ContactSection />
       </main>
       <Footer />

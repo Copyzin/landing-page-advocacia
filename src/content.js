@@ -12,7 +12,41 @@ export const navItems = [
   { label: 'Sobre', href: '#sobre' },
   { label: 'Especialidade', href: '#especialidade' },
   { label: 'Blog', href: '#blog' },
+  { label: 'Visite-nos', href: '#localizacao' },
 ];
+
+export const locationInfo = {
+  label: 'Visite-nos',
+  title: 'Atendimento presencial em ponto central de Marília.',
+  description:
+    'Endereço real usado como referência inicial para demonstrar a integração com mapa, rotas e uma apresentação visual da fachada do escritório.',
+  addressName: 'Prefeitura Municipal de Marília',
+  addressLines: ['Rua Bahia, 40 - Centro', 'Marília - SP, 17501-900'],
+  coordinates: {
+    lat: -22.21926,
+    lng: -49.94627,
+  },
+  mapsQuery: 'Rua Bahia 40 Centro Marilia SP',
+  directionsUrl:
+    'https://www.google.com/maps/dir/?api=1&destination=Rua%20Bahia%2040%20Centro%20Marilia%20SP',
+  gallery: [
+    {
+      src: '/location-facade-mock.svg',
+      alt: 'Fachada mockada de um escritório jurídico em esquina urbana',
+      caption: 'Fachada institucional',
+    },
+    {
+      src: '/location-reception-mock.svg',
+      alt: 'Recepção mockada de uma agência de advogados',
+      caption: 'Recepção para clientes',
+    },
+    {
+      src: '/location-street-mock.svg',
+      alt: 'Rua central mockada com entrada de escritório de advocacia',
+      caption: 'Acesso pela região central',
+    },
+  ],
+};
 
 export const officeStats = [
   { value: 'Atuação', label: 'consultiva e preventiva' },

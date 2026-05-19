@@ -5,9 +5,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import App from '../App.jsx';
-import { articles, navItems, whatsappUrl } from '../content.js';
+import { articles, locationInfo, navItems, whatsappUrl } from '../content.js';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 
 describe('Almeida Advogados landing', () => {
   it('uses the approved navigation and WhatsApp target', () => {
@@ -16,6 +19,7 @@ describe('Almeida Advogados landing', () => {
       'Sobre',
       'Especialidade',
       'Blog',
+      'Visite-nos',
     ]);
     expect(whatsappUrl).toContain('https://wa.me/5514996295522');
     expect(whatsappUrl).toContain('text=');
@@ -33,6 +37,7 @@ describe('Almeida Advogados landing', () => {
     expect(screen.getByRole('region', { name: /sobre/i })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: /especialidade/i })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: /blog/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /localizacao/i })).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: /falar pelo whatsapp/i })[0]).toHaveAttribute(
       'href',
       expect.stringContaining('wa.me/5514996295522'),
@@ -101,5 +106,27 @@ describe('Almeida Advogados landing', () => {
     expect(container.querySelector('.cursor-ring')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /almeida advogados/i })).toHaveClass('hero-glow-text');
     expect(container.querySelector('.hero-lead')).toHaveClass('hero-glow-text');
+  });
+
+  it('marks about cards with the reusable cursor-traced outline pattern', () => {
+    const { container } = render(<App />);
+    const tracedCards = container.querySelectorAll('.attorney-card.cursor-traced-outline[data-traced-outline]');
+
+    expect(tracedCards).toHaveLength(3);
+  });
+
+  it('renders the location section with routes and a no-key map fallback', () => {
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '');
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: /atendimento presencial/i })).toBeInTheDocument();
+    expect(screen.getByText(locationInfo.addressName)).toBeInTheDocument();
+    expect(screen.getByText(/Rua Bahia, 40 - Centro/i)).toBeInTheDocument();
+    expect(screen.getByText(/VITE_GOOGLE_MAPS_API_KEY/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /ver rotas/i })).toHaveAttribute(
+      'href',
+      expect.stringContaining('google.com/maps/dir/?api=1'),
+    );
+    expect(screen.getAllByRole('img', { name: /mockada/i })).toHaveLength(3);
   });
 });
